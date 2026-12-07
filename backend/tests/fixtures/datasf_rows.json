@@ -1,0 +1,253 @@
+{
+ "street_sweeping": [
+  {
+   "cnn": "100000",
+   "line": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -122.399148598539,
+      37.791016649255
+     ],
+     [
+      -122.398589511053,
+      37.790571225457
+     ]
+    ]
+   },
+   "week1": "1",
+   "week2": "1",
+   "week3": "1",
+   "week4": "1",
+   "week5": "1",
+   "limits": "Market St  -  Stevenson St",
+   "tohour": "2",
+   "weekday": "Fri",
+   "corridor": "01st St",
+   "fromhour": "0",
+   "fullname": "Friday",
+   "holidays": "0",
+   "blockside": "SouthWest",
+   "blocksweepid": "1613755",
+   "cnnrightleft": "R"
+  },
+  {
+   "cnn": "8508000",
+   "line": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -122.5085,
+      37.7655
+     ],
+     [
+      -122.5086,
+      37.764
+     ],
+     [
+      -122.5087,
+      37.7625
+     ]
+    ]
+   },
+   "week1": "1",
+   "week2": "0",
+   "week3": "1",
+   "week4": "0",
+   "week5": "1",
+   "limits": "Lincoln Way  -  Irving St",
+   "tohour": "15",
+   "weekday": "Tues",
+   "corridor": "Lower Great Hwy",
+   "fromhour": "13",
+   "fullname": "Tuesday",
+   "holidays": "0",
+   "blockside": "West",
+   "blocksweepid": "1645051",
+   "cnnrightleft": "R"
+  },
+  {
+   "cnn": "999",
+   "weekday": "Mon",
+   "fromhour": "8",
+   "tohour": "10",
+   "cnnrightleft": "L"
+  },
+  {
+   "cnn": "998",
+   "line": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      37.79,
+      -122.39
+     ],
+     [
+      37.78,
+      -122.38
+     ]
+    ]
+   },
+   "weekday": "Mon",
+   "fromhour": "8",
+   "tohour": "10",
+   "cnnrightleft": "L"
+  }
+ ],
+ "parking_meters": [
+  {
+   "shape": {
+    "type": "Point",
+    "coordinates": [
+     -122.438525,
+     37.8005888
+    ]
+   },
+   "post_id": "354-21160",
+   "latitude": "37.8005888005",
+   "cap_color": "Yellow",
+   "longitude": "-122.4385250003",
+   "street_name": "CHESTNUT ST",
+   "street_num": "2116",
+   "blockface_id": "354212",
+   "active_meter_flag": "M",
+   "meter_type": "SS",
+   "on_offstreet_type": "ON",
+   "analysis_neighborhood": "Marina",
+   "jurisdiction": "SFMTA",
+   "ms_pay_station_id": "-"
+  },
+  {
+   "post_id": "215-15390",
+   "latitude": "37.766662198",
+   "longitude": "-122.4192383976",
+   "street_name": "15TH ST",
+   "street_num": "1539",
+   "cap_color": "Grey",
+   "active_meter_flag": "M",
+   "meter_type": "SS",
+   "on_offstreet_type": "ON",
+   "analysis_neighborhood": "Mission"
+  },
+  {
+   "post_id": "000-00000",
+   "street_name": "NOWHERE"
+  }
+ ],
+ "meter_policies": [
+  {
+   "startdate": "2026-11-10T00:00:00.000",
+   "enddate": "2200-12-31T00:00:00.000",
+   "postid": "354-21160",
+   "parkingspaceid": "123238",
+   "dayofweek": "Mo",
+   "starttime": "0:00",
+   "endtime": "4:30",
+   "scheduletype": "FREE",
+   "pk_mapi": "1"
+  },
+  {
+   "startdate": "2026-11-10T00:00:00.000",
+   "enddate": "2200-12-31T00:00:00.000",
+   "postid": "354-21160",
+   "parkingspaceid": "123238",
+   "dayofweek": "Mo",
+   "starttime": "4:30",
+   "endtime": "9:00",
+   "scheduletype": "PRE",
+   "timelimitminutes": "240",
+   "pk_mapi": "2"
+  },
+  {
+   "startdate": "2026-11-10T00:00:00.000",
+   "enddate": "2200-12-31T00:00:00.000",
+   "postid": "354-21160",
+   "parkingspaceid": "123238",
+   "dayofweek": "Mo",
+   "starttime": "9:00",
+   "endtime": "12:00",
+   "scheduletype": "OP",
+   "hourlyrate": "5.75",
+   "timelimitminutes": "240",
+   "pk_mapi": "3"
+  },
+  {
+   "startdate": "2024-01-01T00:00:00.000",
+   "enddate": "2025-01-01T00:00:00.000",
+   "postid": "354-21160",
+   "dayofweek": "Tu",
+   "starttime": "9:00",
+   "endtime": "18:00",
+   "scheduletype": "OP",
+   "hourlyrate": "3.00"
+  }
+ ],
+ "parking_regs": [
+  {
+   "objectid": "4918",
+   "regulation": "Time limited",
+   "days": "M-F",
+   "hours": "900-1800",
+   "hrs_begin": "900",
+   "hrs_end": "1800",
+   "rpparea1": "N",
+   "hrlimit": "2",
+   "exceptions": "Yes. RPP holders are exempt from time limits.",
+   "from_time": "9am",
+   "to_time": "6pm",
+   "shape": {
+    "type": "MultiLineString",
+    "coordinates": [
+     [
+      [
+       -122.467959323,
+       37.786407735
+      ],
+      [
+       -122.467850343,
+       37.784749597
+      ]
+     ]
+    ]
+   },
+   "analysis_neighborhood": "Inner Richmond",
+   "length_ft": "605",
+   "regdetails": "Previously listed as Time limited",
+   "agency": null
+  },
+  {
+   "objectid": "3342",
+   "regulation": "Time limited",
+   "days": "M-F",
+   "hours": "900-1800",
+   "hrs_begin": "900",
+   "hrs_end": "1800",
+   "rpparea1": "N",
+   "hrlimit": "2",
+   "exceptions": "Yes. RPP holders are exempt from time limits.",
+   "from_time": "9am",
+   "to_time": "6pm",
+   "shape": {
+    "type": "MultiLineString",
+    "coordinates": [
+     [
+      [
+       -122.461429081,
+       37.787201209
+      ],
+      [
+       -122.461409547,
+       37.786935626
+      ]
+     ]
+    ]
+   },
+   "analysis_neighborhood": "Inner Richmond"
+  },
+  {
+   "objectid": "1",
+   "regulation": "No parking any time",
+   "days": "M-Su"
+  }
+ ]
+}

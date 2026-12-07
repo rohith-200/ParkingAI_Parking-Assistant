@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets
+.env
+backend/.env
+
+# Data and uploads (large / personal)
+backend/data/samples/*.json
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Mobile
+mobile/node_modules/
+mobile/.expo/
+
+# OS
+.DS_Store
+mobile/.env
