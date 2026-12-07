@@ -1,276 +1,260 @@
-# Parking AI — Final (due Dec 1, 2026)
+# Parking AI — Parking Assistant for San Francisco
 
-San Francisco parking assistant: **Can I park here?**, **nearby parking**, **capture a street spot**, **seller console**.
-FastAPI + MySQL 8 backend, Expo React Native app, DataSF for city rules, Nebius Token Factory for VLM/LLM.
+Parking AI is an Android app that helps drivers in San Francisco **find a parking spot** and **know whether they can legally park there**. It combines the city's official parking data (DataSF), a rules engine, and hosted AI models that read photos of the curb and explain results in plain English.
+
+Applied Research Project, MS Computer Science, San Francisco State University (December 2026).
+Author: Rohith Gannoju · Advisor: Prof. Qun Wang
+
+---
+
+## The problem
+
+Parking in San Francisco is two problems at once:
+
+1. **Finding a spot.** Drivers circle the block looking for a gap. Spaces open and close within minutes, and parking apps mostly list paid garages, not free curb space.
+2. **Knowing if it is legal.** One curb can depend on seven things: curb color, posted signs, meter hours, street sweeping, time limits, holidays, and even which side of the street you are on. Almost all of this is published on DataSF, but nobody can query it while standing at the curb.
+
+## What the app does
+
+| Tab | Question it answers |
+| --- | --- |
+| **Find** | Where can I park, now or later? Shows street spots shared by other drivers in the last 20 minutes, garages and private places with price and free spaces, as a list and on a map. |
+| **Can I park?** | Can I park here, and until when? Gives one verdict (legal, legal with limits, illegal, unsure), the time to move the car, payment and rate, the next street sweeping, and every city rule for that curb. |
+| **Upload** | I'm leaving — share this spot. The driver takes a photo, the AI fills in the details (number of spaces, curb color of each space, meter, signs), the driver checks every answer and shares it. |
+| **Seller console** | Garages, hotels, restaurants and homes apply to rent their spaces. After admin approval they manage location, rates, earnings and bookings. |
+| **Train** (admin only) | Label street photos, score the AI on 14 detection questions and teach it with written lessons. |
+
+---
+
+## Design
+
+### Core idea
+
+> **City data decides the rules. The model only describes the photo. Code checks both, and the driver has the final word.**
+
+The AI never decides whether parking is legal. Legal answers come from a deterministic rules engine over official data, so they are repeatable and testable. The vision model returns a strict JSON description of the photo, code applies guardrails to it, and the user confirms before anything is saved.
+
+### Architecture
+
+```mermaid
+flowchart TB
+    app["Android app<br/>React Native + Expo SDK 58<br/>Find · Can I park? · Upload · Menu · Seller · Train"]
+    subgraph backend["FastAPI backend (Python)"]
+        direction LR
+        auth["Login<br/>bcrypt + JWT"]
+        rules["Rules engine<br/>verdicts"]
+        search["Search and<br/>bookings"]
+        spots["Spot sharing<br/>meters"]
+        seller["Seller console<br/>admin approval"]
+        trainer["Trainer<br/>score, lessons"]
+        sched["Nightly import<br/>3:20 AM"]
+        ai["AI helpers<br/>fallbacks"]
+    end
+    subgraph storage["Storage"]
+        city[("MySQL 8<br/>city tables")]
+        appdb[("MySQL 8<br/>app tables")]
+        files["uploads/<br/>photos"]
+    end
+    datasf["DataSF (data.sf.gov)<br/>4 datasets"]
+    subgraph nebius["Nebius Token Factory"]
+        vlm["Gemma 3 27B<br/>photo → JSON"]
+        llm["Qwen3-30B-A3B / gpt-oss-120b<br/>facts → plain words"]
+    end
+
+    app <-->|REST + JSON, JWT| backend
+    backend <-->|SQLAlchemy| storage
+    datasf -->|copied nightly| sched
+    ai <--> vlm
+    ai <--> llm
+```
+
+- The app talks **only** to the backend. API keys never leave the server.
+- City data is **copied into MySQL every night**, so answers are fast and still work when DataSF is slow.
+- Photos are stored on disk; only their paths are stored in MySQL.
+- All model calls go through one client with a **fallback list**, a timeout and a template answer if every model fails.
+
+### Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Mobile app | React Native, Expo SDK 58, TypeScript, React Navigation, Zustand, TanStack React Query, Axios, React Native Paper, react-native-maps |
+| Backend | Python, FastAPI, Pydantic, SQLAlchemy, APScheduler, bcrypt, JWT (HS256) |
+| Database | MySQL 8 with spatial indexes (R-tree) |
+| City data | DataSF Socrata API: street sweeping, parking meters, meter schedules and rates, parking regulations |
+| AI | Nebius Token Factory (OpenAI-compatible API): Gemma 3 27B (vision), Qwen3-30B-A3B and gpt-oss-120b (text) |
+
+### Nightly city-data import
+
+1. Download every page of 4 DataSF datasets (sweeping `yhqp-riqs`, meters `8vzz-qzz9`, meter schedules `qq7v-hds4`, regulations `hi6h-neyh`).
+2. Clean the rows (days, times, geometry inside San Francisco).
+3. Load into a new copy of each table.
+4. Check that the new copy has at least 50% of the old row count; otherwise keep the old table.
+5. Swap tables in one `RENAME TABLE` step, so the app never reads a half-loaded table.
+
+Runs at 3:20 AM Pacific inside the API process, and catches up at startup if the data is more than a day old.
+
+### Rules engine ("Can I park?")
+
+1. Find the nearest street segment and the curb line on the driver's side (DataSF draws a separate line for each curb).
+2. Collect the rules for that curb: sweeping schedules, nearby regulations, the closest meter on the same side and its weekly schedule, and SFMTA holidays.
+3. Build time windows for the next 7 days (no parking, paid, time limit).
+4. Return a verdict — **legal, legal with limits, illegal or unsure** — plus the leave-by time, the next time parking is allowed, payment, rate and time limit.
+
+An LLM turns the decided facts into a short headline. If it fails or contradicts the verdict, a template is used.
+
+### Reading a curb photo
+
+- **Gemma 3 27B** returns JSON that follows a strict schema (constrained decoding), at temperature 0.
+- **Prompt v3** asks the model to describe every gap along the curb (its length compared with a car, what blocks it, the curb paint and the evidence for it). **Code decides** which gaps are real spaces.
+- **Guardrails:** a gap shorter than a car, a driveway, a red curb or a hidden curb never counts as a space; a stencil such as "TOW AWAY" on a curb called unpainted sets the color to unknown; confidence is capped when the answer contradicts itself.
+- **Lessons** written in the Train tab (up to 15) are added to the prompt for every photo analysis. This is in-context learning, not fine-tuning.
+
+### Finding nearby parking
+
+A filter-and-refine spatial query: a bounding box on MySQL's R-tree spatial index, then the exact distance with `ST_Distance_Sphere`. Street spots must be fresh (last 20 minutes) and legal right now; garages and private places must be open and have a free space for the whole requested time. Results are ranked by distance, plus 20 m per minute since a street spot was shared.
+
+### Bookings
+
+Availability is time-based: free spaces = total spaces − bookings that overlap the requested time. A database row lock prevents two drivers from booking the last space at the same moment. Price = full days × daily rate + remaining hours × hourly rate (never more than one extra day).
+
+### Results
+
+- **157 automated backend tests** (116 offline, 37 against a MySQL test database, 4 against the live DataSF API).
+- **Train tab score with prompt v3: 86%** on 11 labeled street photos. Counting empty spaces and the color of each space are the weakest questions (36%).
+
+---
+
+## Project structure
 
 ```
 ParkingAI_Final/
-├── docker-compose.yml           MySQL 8 (optional if you already have MySQL)
-├── docker/mysql-init.sql        creates parking_test for integration tests
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              FastAPI app, GET /health, starts the daily import
-│   │   ├── config.py            settings from backend/.env
-│   │   ├── database.py          SQLAlchemy engine/session
-│   │   ├── scheduler.py         runs the DataSF import every day at 03:20 PT
-│   │   ├── routers/admin.py     GET /admin/ingest/status, POST /admin/ingest
-│   │   ├── ingest/
-│   │   │   ├── schema.py        city_* tables + ingest_runs (MySQL DDL)
-│   │   │   ├── transforms.py    DataSF row -> stored row (normalized days/times/geometry)
-│   │   │   └── loader.py        fetch -> load into *_new -> check -> atomic swap -> log
-│   │   └── services/
-│   │       ├── datasf.py        paging client for the 4 DataSF datasets
-│   │       ├── nebius.py        vlm_json() / llm_json() with JSON fallback
-│   │       └── prompts.py       VLM + LLM prompts, schemas, Pydantic models
-│   ├── scripts/
-│   │   ├── explore_datasf.py    dataset exploration (counts, samples, value counts)
-│   │   ├── ingest_datasf.py     run the import by hand / show status
-│   │   └── smoke_nebius.py      Nebius smoke tests
-│   └── tests/
-│       ├── test_datasf_fields.py  TestDataSFFields: prints every DataSF field (opt-in, needs internet)
-│       ├── test_transforms.py     offline
-│       ├── test_ingest_mysql.py   full import into MySQL parking_test (opt-in)
-│       └── test_setup.py          offline
-└── mobile-starter/App.tsx       phone ↔ laptop + GPS check
+│   │   ├── routers/      HTTP endpoints (auth, park, places, seller, admin, trainer)
+│   │   ├── services/     business logic, Nebius client, prompts, search, bookings, training
+│   │   ├── rules/        rules engine, curb and meter lookup, holidays
+│   │   ├── ingest/       DataSF import and table swap
+│   │   ├── config.py     settings read from .env
+│   │   ├── scheduler.py  nightly import
+│   │   └── main.py       FastAPI app
+│   ├── scripts/          ingest, seed demo data, admin review, Nebius smoke test
+│   ├── tests/            pytest suites
+│   ├── requirements.txt
+│   └── .env.example
+├── mobile/               Expo / React Native app
+├── docker/               MySQL init script
+└── docker-compose.yml    local MySQL 8
 ```
 
-**The app never reads data.sf.gov while serving drivers.** It reads the `city_*` tables in MySQL, which the import refreshes once a day.
+---
 
-## Today (Nov 23): setup, DataSF, Nebius
+## Running it locally
 
-All commands run from `ParkingAI_Final/backend` unless noted. Windows: use `py` instead of `python3` and `.venv\Scripts\activate` instead of `source .venv/bin/activate`.
+### Requirements
 
-### 1. Python environment
-```bash
-cd ~/Desktop/ParkingAI_Final/backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env          # then edit .env
-pytest -q                     # expect: 47 passed, 10 deselected (the opt-in network/DB tests)
-```
+- Python 3.11 or newer
+- MySQL 8 (or Docker, to run it with `docker compose`)
+- Node.js 20 or newer, and the **Expo Go** app on an Android phone
+- A Nebius Token Factory API key
+- Optional: a DataSF app token
 
-### 2. MySQL
-Either Docker (from `ParkingAI_Final/`):
+### 1. Database
+
 ```bash
 docker compose up -d
 ```
-or your existing MySQL 8:
-```sql
-CREATE DATABASE parking CHARACTER SET utf8mb4;
-CREATE USER 'parking'@'localhost' IDENTIFIED BY 'parking';
-GRANT ALL ON parking.* TO 'parking'@'localhost';
-CREATE DATABASE parking_test CHARACTER SET utf8mb4;      -- for pytest -m mysql
-GRANT ALL ON parking_test.* TO 'parking'@'localhost';
-```
-(Docker already created `parking_test` if this is a fresh volume. If you started the container before this file existed, run `docker compose down -v && docker compose up -d` once.)
 
-### 3. Keys in `backend/.env`
-- `NEBIUS_API_KEY`: Nebius Token Factory console → API keys.
-- `DATASF_APP_TOKEN`: sign in at data.sf.gov → Developer settings → create app token (optional but avoids throttling).
+This starts MySQL 8 with a `parking` database and user, plus a separate `parking_test` database for tests. If you use your own MySQL install instead, create the database and user yourself and update `DATABASE_URL`.
 
-### 4. Run the backend
+### 2. Backend
+
 ```bash
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-Open http://localhost:8000/health. You want `"database": {"ok": true}`, `"api_key_set": true`.
+cd backend
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env               # then fill in the values (see below)
 
-### 5. DataSF exploration
-```bash
-python -m scripts.explore_datasf
-```
-Check the SUMMARY says OK for all four datasets. Then open `data/samples/*_sample.json` and note:
-- street sweeping: values of `weekday`, `fromhour`/`tohour`, and `week1`–`week5`
-- meter policies: `scheduletype` values (seen: FREE, OP, PRE …) and the time format `9:00`
-- regulations: list of `regulation` values (Time limited, No parking …)
-
-Optional, ~2 minutes: `python -m scripts.explore_datasf --full` downloads all rows to `data/samples/<name>_all.json`.
-
-### 5b. See every field of every dataset
-```bash
-pytest -m datasf -s                               # all 4 datasets
-pytest -m datasf -s -k street_sweeping            # just one
-```
-`TestDataSFFields` prints, per dataset: field name, type, display name, how many of 200 rows have a value,
-an example value and the official description. It also writes `data/samples/fields_<dataset>.md` (paste into
-your report) and fails if a field our import needs has been renamed. Widen your terminal for the description column.
-
-### 5c. Import DataSF into MySQL
-```bash
-python -m scripts.ingest_datasf               # all 4 datasets, ~1-3 minutes
-python -m scripts.ingest_datasf --status      # rows loaded + last run per dataset
-```
-Want `success` on all 4 rows of the summary. The skip reasons column shows why rows were dropped
-(e.g. `no_geometry`, `outside_sf_or_swapped`, `expired`). If data.sf.gov is slow or down, import from the
-files you downloaded with `--full`: `python -m scripts.ingest_datasf --from-files data/samples`.
-
-**Daily refresh:** while the server is running, the import runs by itself every day at 03:20 Pacific
-(`INGEST_HOUR` / `INGEST_MINUTE` in `.env`), and immediately at startup if any city table is empty.
-Each run loads into `<table>_new`, then swaps it in with one `RENAME TABLE`, so the app never sees half-loaded
-data. If DataSF fails or returns under half the rows we already have, the old table stays and the error is written
-to `ingest_runs`. Check it at http://localhost:8000/admin/ingest/status or trigger one with
-`curl -X POST http://localhost:8000/admin/ingest`.
-
-Stored tables (only the fields the rules need, plus the raw row as JSON for debugging):
-
-| Table | From | Key fields stored |
-| --- | --- | --- |
-| `city_street_sweeping` | `yhqp-riqs` | cnn, corridor, limits, block_side, cnn_side, weekday_num (Mon=0), from_hour, to_hour, week1–week5, holidays, geom |
-| `city_parking_meters` | `8vzz-qzz9` | post_id, street_name/num, blockface_id, cap_color, active_meter_flag, meter_type, location |
-| `city_meter_policies` | `qq7v-hds4` | post_id, day_num, start_min, end_min (minutes after midnight), schedule_type, hourly_rate, time_limit_minutes |
-| `city_parking_regulations` | `hi6h-neyh` | regulation, days, begin_min, end_min, hr_limit, rpp_area1–3, exceptions, geom |
-| `ingest_runs` | — | one row per dataset per run: status, rows loaded/skipped, skip reasons, error |
-
-Integration test of the whole import against MySQL (uses `parking_test`, never your real data):
-```bash
-pytest -m mysql -v       # expect 6 passed
+python -m scripts.ingest_datasf    # first import of the 4 city datasets
+python -m scripts.seed_demo        # optional demo places and a driver account
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-### 6. Nebius smoke tests
-```bash
-python -m scripts.smoke_nebius --list                     # copy exact model ids into .env
-python -m scripts.smoke_nebius                            # ping + LLM JSON + VLM on a synthetic image
-python -m scripts.smoke_nebius --image ~/path/to/fall_photo1.jpg --image ~/path/to/fall_photo2.jpg
-```
-Want `ALL PASSED`. Note each step's latency and whether `json mode = json_schema` or `json_object`.
+Check it at `http://localhost:8000/health` and the API docs at `http://localhost:8000/docs`.
 
-### 7. Phone check (from `ParkingAI_Final/`)
+### 3. Mobile app
+
 ```bash
-npx create-expo-app@latest mobile --template blank-typescript
 cd mobile
-npx expo install expo-location
-cp ../mobile-starter/App.tsx ./App.tsx
-npx expo start            # scan the QR code with Expo Go
+npm install
+cp .env.example .env               # set EXPO_PUBLIC_API_URL to your laptop's IP
+npx expo start
 ```
-Find your laptop's Wi-Fi IP (macOS: `ipconfig getifaddr en0`; Windows: `ipconfig` → IPv4) and type
-`http://<that-ip>:8000` into the app. Tap **Ping /health** and **Read GPS**.
-On campus Wi-Fi that blocks device-to-device traffic, use `npx expo start --tunnel` plus `ngrok http 8000` and paste the ngrok URL.
 
-### Done for today when
-- [ ] `pytest` 47 passed, and `pytest -m mysql` 6 passed
-- [ ] `/health` shows database ok
-- [ ] explore_datasf SUMMARY all OK; `pytest -m datasf -s` printed all fields
-- [ ] `ingest_datasf` shows success for all 4 datasets
-- [ ] smoke_nebius ALL PASSED on at least 3 real photos
-- [ ] phone shows /health JSON and GPS coordinates
+Scan the QR code with Expo Go. The phone and laptop must be on the same Wi-Fi. On networks that block device-to-device traffic (many campus networks), use a phone hotspot, or `npx expo start --tunnel` plus a tunnel to port 8000. The server address can also be changed in the app: tap **Server** on the Login screen or in Settings.
 
-## DataSF facts (checked Nov 23, 2026)
-| Dataset | ID | Rows | Notes |
+### 4. Tests
+
+```bash
+cd backend
+pytest                 # offline tests
+pytest -m mysql        # needs MySQL running (uses the parking_test database)
+pytest -m datasf -s    # calls the live DataSF API
+```
+
+---
+
+## Environment variables
+
+### `backend/.env`
+
+Copy `backend/.env.example` to `backend/.env`. **Never commit `.env`** — it is listed in `.gitignore`.
+
+| Variable | Required | Example / default | What it is |
 | --- | --- | --- | --- |
-| Street sweeping | `yhqp-riqs` | ~37.9k | `weekday`, `fromhour`, `tohour`, `week1`–`week5`, `holidays`, `cnnrightleft`, `blockside`, `line` |
-| Parking meters | `8vzz-qzz9` | ~38.8k | location, cap color, active flag; **no hours or rates** |
-| Meter policies | `qq7v-hds4` | ~15.9k | per-meter day/time windows, `scheduletype`, `hourlyrate`, `timelimitminutes`; join `postid` = `post_id` |
-| Parking regulations | `hi6h-neyh` | ~7.8k | `regulation`, `days`, `hrs_begin`/`hrs_end`, `hrlimit`, `rpparea1`, `shape` |
-| ~~Parking meters (old)~~ | `fqfu-vcqd` | — | returns empty records; not used |
+| `DATABASE_URL` | Yes | `mysql+pymysql://parking:parking@127.0.0.1:3306/parking` | MySQL connection string |
+| `NEBIUS_API_KEY` | Yes | — | API key from Nebius Token Factory |
+| `NEBIUS_BASE_URL` | No | `https://api.tokenfactory.nebius.com/v1/` | OpenAI-compatible endpoint |
+| `NEBIUS_VLM_MODEL` | No | `google/gemma-3-27b-it` | Vision model for curb photos |
+| `NEBIUS_VLM_FALLBACK_MODELS` | No | *(empty)* | Comma-separated backup vision models |
+| `NEBIUS_LLM_MODEL` | No | `Qwen/Qwen3-30B-A3B-Instruct-2507` | Text model for explanations |
+| `NEBIUS_LLM_FALLBACK_MODELS` | No | `openai/gpt-oss-120b` | Comma-separated backup text models |
+| `NEBIUS_TIMEOUT_SECONDS` | No | `30` | Timeout per model call |
+| `JWT_SECRET` | Yes | a long random string | Signs login tokens. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `JWT_EXPIRE_MINUTES` | No | `10080` (7 days) | How long a login lasts |
+| `ADMIN_EMAILS` | Yes | `you@example.com` | Comma-separated emails that can approve sellers and see the Train tab |
+| `DATASF_APP_TOKEN` | Recommended | — | DataSF app token (data.sf.gov → Developer Settings); avoids throttling |
+| `TIMEZONE` | No | `America/Los_Angeles` | Time zone for rules and schedules |
+| `UPLOAD_DIR` | No | `uploads` | Folder for photos |
+| `STREET_WINDOW_MINUTES` | No | `20` | How long a shared street spot stays visible |
+| `ENABLE_SCHEDULER` | No | `true` | Run the nightly DataSF import inside the API |
+| `INGEST_HOUR` / `INGEST_MINUTE` | No | `3` / `20` | Time of the nightly import |
+| `INGEST_ON_STARTUP_IF_EMPTY` | No | `true` | Import at startup if the city tables are empty or out of date |
+| `TEST_DATABASE_URL` | No | `..._test` database | Database used by `pytest -m mysql` |
 
-`data.sfgov.org` now redirects to `data.sf.gov`; the code uses `data.sf.gov`.
+Use `python -m scripts.smoke_nebius --list` to see the exact model IDs your Nebius account can use, and `python -m scripts.smoke_nebius` to test the key and models.
 
-## Phase 2 (Nov 26): "Can I park here?"
+### `mobile/.env`
 
-```
-backend/app/
-├── rules/
-│   ├── calendar.py    SF time zone, SFMTA holidays (full/partial), week-of-month, days parser, "6:00 AM tomorrow (Wed)"
-│   ├── context.py     nearest street + side (blockside / L-R), sweeping rows, regulations, nearest meter + schedules
-│   └── engine.py      rules -> 7 days of time windows -> verdict, leave-by, pay, warnings, confidence (pure Python)
-├── services/
-│   ├── explain.py     facts -> Nebius LLM (strict JSON) -> headline; template if Nebius fails or contradicts the verdict
-│   └── park_check.py  photo (optional) -> VLM -> rules -> explanation -> park_checks log
-├── routers/park.py    POST /park/check, POST /park/check-photo, GET /park/rules
-└── app_schema.py      park_checks table (created at startup)
-```
-
-### Try it
-Start the server, open http://localhost:8000/docs, or use curl. Lombard St between Webster and Fillmore (north side), the block in test1.jpeg:
-
-```bash
-# now
-curl -s -X POST localhost:8000/park/check -H 'content-type: application/json' \
-  -d '{"lat":37.80004,"lng":-122.4352}' | python -m json.tool
-
-# a chosen time (SF local): Tue Dec 1, 7 AM = 1st Tuesday street sweeping
-curl -s -X POST localhost:8000/park/check -H 'content-type: application/json' \
-  -d '{"lat":37.80004,"lng":-122.4352,"at":"2026-12-01T07:00:00"}' | python -m json.tool
-
-# with your photo
-curl -s -X POST localhost:8000/park/check-photo \
-  -F lat=37.80004 -F lng=-122.4352 -F photo=@$HOME/Downloads/test1.jpeg | python -m json.tool
-
-# what city data matched (street, side, sweeping rows, regulations, meter + schedule)
-curl -s "localhost:8000/park/rules?lat=37.80004&lng=-122.4352" | python -m json.tool
-```
-
-Response: `verdict` (legal / legal_with_limits / illegal / unsure), `confidence`, `headline`, `explanation`, `tips`,
-`leave_by_text`, `can_park_from_text`, `hourly_rate_text`, `pay_until_text`, `estimated_cost_text`, `warnings`,
-the full `facts`, the VLM `photo` result, `explanation_source` (llm / template / template_after_llm_disagreed) and `timings_ms`.
-Every check is stored in `park_checks` for the report.
-
-### Rules implemented
-| Source | Rule |
-| --- | --- |
-| Street sweeping | weekday + week-of-month flags + hours; holiday rows; FULL holidays off; PARTIAL holidays only night (12-6 AM) or `holidays=1` rows |
-| Meters | cap Grey/Green: pay + limit; Yellow/Red: commercial only while running; Black/Brown/Purple: never for cars; status T: unsure; Port meters enforced on holidays |
-| Meter schedules | TOW = no parking; ALT with rate = paid; ALT without rate = unsure; OP = paid + limit; PRE = free now, pay from next OP; FREE |
-| Regulations | Time limited (RPP exempt, off on holidays); No parking any time / No Stopping / Limited No Parking / No overnight (always); Government permit; Pay or Permit; No oversized = warning |
-| Photo (VLM) | red/blue painted curb (confidence >= 0.7) = no parking; yellow/white = unsure; green = short-limit warning; hydrant/driveway warnings; signs only confirm city data or add a warning |
-| Time limits | counted per enforcement window (merged adjacent buckets); after the window ends the car may stay |
-
-Tests: `pytest -q` (84 offline incl. 33 engine scenarios) and `pytest -m mysql -v` (17 incl. the API on real Lombard St rows).
-
-## Backend v2 (Nov 27): the app's API
-
-One `parking_slots` table holds every place: `street_parking_slot` (shared by drivers), `garage` and
-`private_parking` (approved sellers). Photos live in `parking_slot_photos`. Times are SF local time.
-
-### Tab 1: Find
-| Method | Path | What |
+| Variable | Example | What it is |
 | --- | --- | --- |
-| GET | `/parking/search?lat&lng&start&end&types=street,garage,private&radius_m` | Now: street spots seen free in the last 20 min (still legal now) + places open with a free slot. Later: places only. Each item has `kind`, `distance_m`, `photo_url`, `available_text`; places add `quote`, `free_slots`. |
-| GET | `/parking-slots/{id}` | Place details (photos, rules/instructions, hours, prices) or a street spot |
-| GET | `/parking-slots/{id}/quote?start&end` | Free for that time? Price (full days x daily + remaining hours x hourly, capped at a day) |
+| `EXPO_PUBLIC_API_URL` | `http://192.168.1.23:8000` | Backend address the app starts with. Use the laptop's Wi-Fi IP, not `localhost`. It can be changed later in the app. |
 
-### Tab 2: Can I park here?
-`POST /park/check`, `POST /park/check-photo` (now include `disclaimer` + `street_only`), `GET /park/info` (disclaimer + curb color guide).
+---
 
-### Tab 3: Upload a street spot
-| Method | Path | What |
-| --- | --- | --- |
-| POST | `/parking-slots/street/photo` | multipart `photo`, `lat`, `lng`, `analyze` (false = Enter details myself, true = Let AI analyze -> `ai` answers to review) |
-| POST | `/parking-slots/street` | `photo_id` + answers: `cars_fit`, `curb_color` (grey = unpainted), `meter_seen`, `no_parking_zone` (yes/no/not_sure), `driveway`. Refused if no-parking zone, driveway, or illegal now. Stores `details_source` = user / ai / ai_edited. |
-| POST | `/parking-slots/{id}/feedback` | `free` (seen free now) or `taken` |
+## Future scope
 
-### Bookings (garage / private)
-| Method | Path | What |
-| --- | --- | --- |
-| POST | `/bookings` | `slot_id`, `start_time`, `end_time` (30 min to 7 days, up to 60 days ahead) |
-| GET | `/bookings` | `{current, upcoming, past}`; each has `phase`, `can_cancel`, `can_change_start`, `can_change_end` |
-| PATCH | `/bookings/{id}` | upcoming: start and/or end; current: end only |
-| POST | `/bookings/{id}/cancel` | upcoming only (a booking in progress can't be cancelled) |
+- **Live footage:** use street cameras and drivers' dash cams to show which curbs are free right now, with faces and plates blurred on the server.
+- **Calendar and Gmail:** with the user's permission, find the venue and time of an upcoming event or booking email and reserve a nearby space ahead of time, with a leave-by reminder.
+- **My Car:** tickets, insurance, license and registration in one place, with due-date reminders and safety recall alerts (NHTSA's public API).
+- **Better detection:** re-test with the written lessons, collect a few hundred labeled photos through the Train tab and shared spots, and fine-tune an open vision model.
+- **Payments:** Stripe payments and payouts to sellers.
+- **Cloud deployment:** cloud server, cloud photo storage and HTTPS, so the app works outside the local network. The backend's OpenAI-compatible client can also move to another provider, such as AWS Bedrock, by changing the base URL, key and model names.
+- **iOS release:** the app is already cross-platform.
+- **More city data:** temporary no-parking permits for events and construction.
 
-### Menu: profile, settings
-`GET/PATCH /users/me` (name, phone, vehicle make/model/color/plate, seller_status),
-`GET/POST /users/me/payment-methods`, `POST .../{id}/default`, `DELETE .../{id}` (brand + last 4 only), `GET /support`.
+---
 
-### Seller console
-| Method | Path | What |
-| --- | --- | --- |
-| GET | `/seller/status` | none / pending / approved / rejected + message |
-| POST | `/seller/applications` | multipart: contact_name, phone, email, business_name, business_type (garage, hotel, motel, restaurant, mall, office, residential, other + business_type_other), address, lat, lng, total_slots, description, rules_text, is_24h or open_time/close_time, open_days (0=Mon..6=Sun), price_per_hour, price_per_day, agreed, photos (1-6) |
-| PUT | `/seller/applications/current` | edit + resubmit after a rejection |
-| GET/PATCH | `/seller/place` | Location info tab + Rates tab (incl. `is_open` switch) |
-| POST/DELETE | `/seller/place/photos[/{id}]` | add / remove photos |
-| GET | `/seller/bookings?when=today/upcoming/current/past` | bookings at your place |
-| POST | `/seller/bookings/{id}/arrived` | from 30 min before start |
-| GET | `/seller/earnings?period=day/month` | last 30 days / 12 months + today, this month, all time, upcoming |
+## Acknowledgements
 
-### Admin (you)
-Put your account email in `.env`: `ADMIN_EMAILS=you@example.com` (restart the server). Then:
-```bash
-python -m scripts.admin_review                    # pending applications
-python -m scripts.admin_review --approve 3
-python -m scripts.admin_review --reject 3 --reason "Add a photo of the entrance"
-```
-or in Swagger: `GET /admin/applications`, `POST /admin/applications/{id}/approve|reject`. The DataSF import
-endpoints (`/admin/ingest...`) are admin-only now too.
-
-Tests: `pytest -q` (106 offline) and `pytest -m mysql -q` (29, incl. 12 end-to-end v2 flows).
+Thanks to Prof. Qun Wang for guidance throughout this project, San Francisco State University for GPU time in the first phase, and the City and County of San Francisco and SFMTA for publishing the open data this project depends on.
